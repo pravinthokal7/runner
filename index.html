@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Jump Lane</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f8fafc;
+      --muted: #b7c0ce;
+      --line: rgba(255, 255, 255, 0.14);
+      --pink: #ff4d8d;
+      --yellow: #ffd166;
+    }
+    * {
+      box-sizing: border-box;
+      touch-action: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    
+    .arena {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+    }
+
+    /* HUD */
+    .hud {
+      position: absolute;
+      top: 24px;
+      left: 24px;
+      right: 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .hud-pill {
+      background: rgba(6, 10, 16, 0.65);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .hud-pill strong {
+      color: var(--ink);
+      font-size: 1.1rem;
+      margin-left: 4px;
+    }
+
+    /* Game Over Overlay */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(4, 6, 10, 0.85);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 300ms ease;
+    }
+    .overlay.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .overlay h2 {
+      font-size: 2.2rem;
+      margin: 0 0 8px;
+      letter-spacing: 2px;
+      color: var(--pink);
+      text-transform: uppercase;
+      text-shadow: 0 0 15px rgba(255, 77, 141, 0.4);
+    }
+    .overlay p {
+      font-size: 1.1rem;
+      color: var(--muted);
+      margin: 0 0 24px;
+    }
+    .overlay p strong {
+      color: var(--ink);
+      font-size: 1.6rem;
+    }
+    .btn-replay {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      padding: 12px 28px;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: background 200ms ease, border-color 200ms ease, transform 150ms ease;
+    }
+    .btn-replay:hover {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+    .btn-replay:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body>
+  <div class="arena">
+    <div class="hud">
+      <div class="hud-pill" id="runnerStatus">Dodge!</div>
+      <div class="hud-pill">Score <strong id="runnerScore">0</strong></div>
+    </div>
+    
+    <canvas id="runnerCanvas"></canvas>
+
+    <div class="overlay" id="gameOverOverlay">
+      <h2>Stopped!</h2>
+      <p>Final Score: <strong id="finalScore">0</strong></p>
+      <button class="btn-replay" id="btnReplay" type="button">Play Again</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.querySelector("#runnerCanvas");
+    const scoreEl = document.querySelector("#runnerScore");
+    const statusEl = document.querySelector("#runnerStatus");
+    const overlay = document.querySelector("#gameOverOverlay");
+    const finalScoreEl = document.querySelector("#finalScore");
+    const btnReplay = document.querySelector("#btnReplay");
+
+    let view = { ctx: null, width: 0, height: 0 };
+    let runner = null;
+    let blocks = [];
+    let score = 0;
+    let alive = true;
+    let lastTime = performance.now();
+
+    function fitCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(rect.width * ratio));
+      canvas.height = Math.max(1, Math.floor(rect.height * ratio));
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      return { ctx, width: rect.width, height: rect.height };
+    }
+
+    function randomBetween(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function reset() {
+      view = fitCanvas();
+      runner = { x: view.width * 0.24, y: view.height - 86, vy: 0, size: 26, grounded: true };
+      blocks = [{ x: view.width + 120, w: 28, h: 42 }];
+      score = 0;
+      alive = true;
+      scoreEl.textContent = "0";
+      statusEl.textContent = "Jump!";
+      overlay.classList.remove("show");
+      lastTime = performance.now();
+    }
+
+    function jump() {
+      if (!alive) return;
+      if (runner.grounded) {
+        runner.vy = -520;
+        runner.grounded = false;
+      }
+    }
+
+    canvas.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      if (alive) {
+        jump();
+      } else {
+        reset();
+      }
+    });
+
+    btnReplay.addEventListener("click", reset);
+    window.addEventListener("resize", reset);
+
+    function draw(now) {
+      const delta = Math.min(0.032, (now - lastTime) / 1000);
+      lastTime = now;
+      
+      const { ctx, width, height } = view;
+      if (!ctx) {
+        requestAnimationFrame(draw);
+        return;
+      }
+
+      const ground = height - 58;
+      ctx.clearRect(0, 0, width, height);
+
+      if (alive) {
+        score += delta * 10;
+        const speed = 235 + score * 2.8;
+        
+        runner.vy += 1400 * delta;
+        runner.y += runner.vy * delta;
+        
+        if (runner.y + runner.size >= ground) {
+          runner.y = ground - runner.size;
+          runner.vy = 0;
+          runner.grounded = true;
+        }
+        
+        blocks.forEach((block) => {
+          block.x -= speed * delta;
+        });
+        
+        if (blocks[blocks.length - 1].x < width - 170) {
+          blocks.push({
+            x: width + randomBetween(40, 150),
+            w: randomBetween(24, 42),
+            h: randomBetween(34, 70),
+          });
+        }
+        
+        blocks = blocks.filter((block) => block.x + block.w > -20);
+        
+        blocks.forEach((block) => {
+          const hit =
+            runner.x < block.x + block.w &&
+            runner.x + runner.size > block.x &&
+            runner.y < ground &&
+            runner.y + runner.size > ground - block.h;
+          if (hit) {
+            alive = false;
+            statusEl.textContent = "Stopped";
+            finalScoreEl.textContent = Math.floor(score);
+            overlay.classList.add("show");
+          }
+        });
+      }
+      
+      scoreEl.textContent = Math.floor(score);
+
+      // Draw ground line
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, ground);
+      ctx.lineTo(width, ground);
+      ctx.stroke();
+
+      // Draw runner (yellow square)
+      ctx.fillStyle = "#ffd166";
+      ctx.fillRect(runner.x, runner.y, runner.size, runner.size);
+
+      // Draw obstacles (pink boxes)
+      ctx.fillStyle = "#ff4d8d";
+      blocks.forEach((block) => {
+        ctx.fillRect(block.x, ground - block.h, block.w, block.h);
+      });
+
+      requestAnimationFrame(draw);
+    }
+
+    reset();
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
